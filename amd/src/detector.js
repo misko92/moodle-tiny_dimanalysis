@@ -370,6 +370,17 @@ const flattenTerm = (term, out) => {
 };
 
 /**
+ * Whether a flattened term has a slot that cannot be a quantity: an "=" inside
+ * it means a formula or prose, "(h = 6.626 ...)", and a slot opening with a
+ * bracket, "L·atm/(mol·K)", is not a quantity either.
+ *
+ * @param {object} item
+ * @returns {boolean}
+ */
+const hasBadSlot = (item) => ['str', 'num', 'den'].some((key) => item[key] !== undefined
+    && (item[key].includes('=') || item[key].startsWith('(')));
+
+/**
  * Validate an expression string. Returns a light tree on success (used
  * only as a truthy "this is a real expression" signal), or null.
  *
@@ -403,10 +414,7 @@ const parseExpression = (expr) => {
         if (item.type === 'invalid') {
             return null;
         }
-        // An "=" inside a term means a formula or prose, "(h = 6.626 ...)", and
-        // a slot opening with a bracket, "L·atm/(mol·K)", is not a quantity.
-        if (['str', 'num', 'den'].some((key) => item[key] !== undefined
-                && (item[key].includes('=') || item[key].startsWith('(')))) {
+        if (hasBadSlot(item)) {
             return null;
         }
         if (item.type === 'bare') {
