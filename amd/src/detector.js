@@ -29,10 +29,12 @@
  *
  * (auto-detected when >= 2 terms are joined by x / X / U+00D7 / * /
  * U+00B7 / U+22C5 / U+2219 and at least one is a parenthesised "a / b"),
- * and the explicit `[da] ... [/da]` block. Same deliberate limits as the
- * filter: parentheses nest one level; a bare quantity may not contain
- * the ASCII letter "x"; the expression must lie within one string
- * (one text node).
+ * and the explicit `[da] ... [/da]` block, plus a given with a compound
+ * unit ("65 mi/h x (...)") or written as a number-led first fraction,
+ * "a × 10^n" numbers, and a power on a factor ("(100 cm / 1 m)^3"). Same
+ * deliberate limits as the filter: parentheses nest one level; a bare
+ * quantity may not contain a lone ASCII "x"; the expression must lie
+ * within one string (one text node).
  *
  * @module      tiny_dimanalysis/detector
  * @copyright   2026 Moodle
@@ -45,6 +47,32 @@ const SEP_CHARS = ['×', '*', '·', '⋅', '∙'];
 /** @type {string} Character class body (negated, used with the /u flag). */
 const NOT_BARE = '[^()=/xX×*·⋅∙]';
 
+/**
+ * @type {string} The "× 10^" joiner of a scientific-notation number such as
+ * "6.022 × 10^23": part of the number, never a separator between terms.
+ */
+const SCI_TIMES = '(?<=[\\d.])\\s*(?:×|·|[xX*])\\s*10\\s*\\^';
+
+/**
+ * @type {string} One unit of a bare quantity run: a NOT_BARE character, a
+ * scientific-notation joiner, an "X" that starts an element symbol (Xe), or
+ * a formula group such as "(OH)2".
+ */
+const BARE = `(?:${SCI_TIMES}|${NOT_BARE}|X(?=[a-z])|\\((?:[A-Z][a-z]?\\d*)+\\)\\d*)`;
+
+/** @type {string} A number: "10^9", "500.", "6.022E23", "6.022 × 10^23" (ASCII or U+2212 minus). */
+const NUMBER = '(?:10\\s*\\^\\s*[+\\-−]?\\d+'
+    + '|\\d+(?:[.,]\\d+|\\.(?=\\s|$))?(?:[eE][+\\-−]?\\d+)?(?:\\s*(?:×|·|[xX*])\\s*10\\s*\\^\\s*[+\\-−]?\\d+)?)';
+
+/** @type {string} A unit word inside a compound unit such as "mi/h". */
+const UNIT = '[A-Za-zµ°][A-Za-z0-9µ°^]*';
+
+/** @type {string} A quantity drawn in by expansion starts a word (not the "1" of "V1"). */
+const WORD_START = '(?<![A-Za-z0-9_.^])';
+
+/** @type {string[]} Length units whose power may be written without a caret ("m3"). */
+const LENGTH_UNITS = ['m', 'cm', 'mm', 'dm', 'km', 'nm', 'pm', 'um', 'µm'];
+
 /** @type {string[]} Units recognised when a run has no space after the number. */
 const KNOWN_UNITS = [
     'molecules', 'particles', 'formula', 'atoms', 'ions', 'items',
@@ -53,7 +81,7 @@ const KNOWN_UNITS = [
     'mL', 'dL', 'uL', 'µL', 'L',
     'mg', 'ug', 'µg', 'ng', 'kg', 'g',
     'kPa', 'Pa', 'atm', 'torr', 'bar', 'mmHg',
-    'mol/L', 'M', 'km', 'cm', 'mm', 'nm', 'pm', 'm',
+    'mol/L', 'M', 'km', 'dm', 'cm', 'mm', 'nm', 'pm', 'm',
     'min', 'ms', 'hr', 'h', 's',
     'K', 'eq', 'meq',
 ].sort((a, b) => b.length - a.length);
@@ -61,10 +89,17 @@ const KNOWN_UNITS = [
 const DA_BLOCK = /\[da(\s+nocancel)?\]\s*([\s\S]*?)\s*\[\/da\]/gi;
 const SEP_END = new RegExp(`(?:(?<=[\\s)])[xX]\\s*|\\s*(?:×|\\*|·|⋅|∙)\\s*)$`, 'u');
 const SEP_START = new RegExp(`^(?:\\s*[xX](?=[\\s(])|\\s*(?:×|\\*|·|⋅|∙)\\s*)`, 'u');
-const BARE_END = new RegExp(`([+-]?\\d${NOT_BARE}*)$`, 'u');
-const BARE_START = new RegExp(`^([+-]?\\d${NOT_BARE}*)`, 'u');
-const RESULT_START = new RegExp(`^(\\s*=\\s*)([+-]?\\d${NOT_BARE}*)`, 'u');
-const NUMBER_HEAD = /^([+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?(?:\s*[×xX*]\s*10\s*\^\s*[+-]?\d+)?)\s*([\s\S]*)$/;
+const BARE_END = new RegExp(`${WORD_START}([+\\-−]?\\d${BARE}*)$`, 'u');
+const BARE_START = new RegExp(`^([+\\-−]?\\d${BARE}*)`, 'u');
+const COMPOUND_END = new RegExp(`${WORD_START}([+\\-−]?${NUMBER}\\s*${UNIT}/${UNIT})$`, 'u');
+const COMPOUND_TERM = new RegExp(`^([+\\-−]?${NUMBER})\\s*(${UNIT})/(${UNIT})$`, 'u');
+const FORMULA_GROUP_END = new RegExp(`\\d${BARE}*\\((?:[A-Z][a-z]?\\d*)+\\)$`, 'u');
+const POWER_END = /\)\s*\^\s*[+\-−]?\d+$/u;
+const POWER_START = /^\^\s*[+\-−]?\d+/u;
+const POWERED_GROUP = /^(\([\s\S]*\))\s*\^\s*([+\-−]?\d+)$/u;
+const RESULT_COMPOUND = new RegExp(`^(\\s*=\\s*)([+\\-−]?${NUMBER}\\s*${UNIT}/${UNIT})(?![A-Za-z0-9µ°^/])`, 'u');
+const RESULT_START = new RegExp(`^(\\s*=\\s*)([+\\-−]?\\d(?:${SCI_TIMES}|${NOT_BARE})*)`, 'u');
+const NUMBER_HEAD = new RegExp(`^([+\\-−]?${NUMBER})\\s*([\\s\\S]*)$`, 'u');
 
 /**
  * Offset of the first occurrence of a single ASCII char at paren depth
@@ -90,6 +125,23 @@ const findTopLevel = (s, needle) => {
 };
 
 /**
+ * Whether the multiply sign of length len at i joins the halves of a
+ * scientific-notation number, "6.022 × 10^23".
+ *
+ * @param {string} s
+ * @param {number} i
+ * @param {number} len
+ * @returns {boolean}
+ */
+const isSciTimes = (s, i, len) => {
+    const before = s.slice(0, i).replace(/\s+$/u, '');
+    if (before === '' || !/[\d.]$/.test(before)) {
+        return false;
+    }
+    return /^\s*10\s*\^/.test(s.slice(i + len));
+};
+
+/**
  * If a multiplicative separator starts at offset i, its length, else 0.
  * ×, *, ·, ⋅, ∙ stand alone; an "x"/"X" counts only when flanked by
  * whitespace or a parenthesis on both sides (") x (", ")x(", " x(").
@@ -99,17 +151,22 @@ const findTopLevel = (s, needle) => {
  * @returns {number}
  */
 const separatorLengthAt = (s, i) => {
+    let len = 0;
     for (const sep of SEP_CHARS) {
         if (s.substr(i, sep.length) === sep) {
-            return sep.length;
+            len = sep.length;
+            break;
         }
     }
-    if ((s[i] === 'x' || s[i] === 'X')
+    if (len === 0 && (s[i] === 'x' || s[i] === 'X')
             && i > 0 && (/\s/.test(s[i - 1]) || s[i - 1] === ')')
             && i + 1 < s.length && (/\s/.test(s[i + 1]) || s[i + 1] === '(')) {
-        return 1;
+        len = 1;
     }
-    return 0;
+    if (len > 0 && isSciTimes(s, i, len)) {
+        return 0;
+    }
+    return len;
 };
 
 /**
@@ -180,7 +237,9 @@ const isWrapped = (s) => {
  */
 const splitKnownUnit = (run) => {
     for (const unit of KNOWN_UNITS) {
-        if (run.startsWith(unit)) {
+        // The rest must look like a label or a power, not more of a word
+        // ("mi" is miles, not "m" + "i").
+        if (run.startsWith(unit) && !/^[a-z]/.test(run.slice(unit.length))) {
             return [unit, run.slice(unit.length).trim()];
         }
     }
@@ -214,10 +273,16 @@ const parseQuantity = (slot) => {
         if (rm) {
             unit = rm[1];
             label = rm[2].trim();
+        } else if (rest.includes('/')) {
+            unit = rest;
         } else {
             const split = splitKnownUnit(rest);
             if (split) {
                 [unit, label] = split;
+                if (/^\^[+\-−]?\d+$/u.test(label) || (/^\d+$/.test(label) && LENGTH_UNITS.includes(unit))) {
+                    unit += label;
+                    label = '';
+                }
             } else {
                 unit = rest;
             }
@@ -239,10 +304,30 @@ const parseQuantity = (slot) => {
  */
 const flattenTerm = (term, out) => {
     let s = term.trim();
+    let wrapped = false;
     while (isWrapped(s)) {
         s = s.slice(1, -1).trim();
+        wrapped = true;
     }
     if (s === '') {
+        return;
+    }
+
+    // A factor raised to a power, "(100 cm / 1 m)^3".
+    const pm = s.match(POWERED_GROUP);
+    if (pm && isWrapped(pm[1])) {
+        const inner = pm[1].slice(1, -1).trim();
+        const islash = findTopLevel(inner, '/');
+        if (islash === null || splitTerms(inner).length !== 1) {
+            out.push({type: 'invalid'});
+            return;
+        }
+        out.push({
+            type: 'factor',
+            num: inner.slice(0, islash).trim(),
+            den: inner.slice(islash + 1).trim(),
+            power: pm[2].replace(/^\+/, '').replace('−', '-'),
+        });
         return;
     }
 
@@ -252,9 +337,17 @@ const flattenTerm = (term, out) => {
         return;
     }
 
+    // A given quantity with a compound unit, "65 mi/h" = "65 mi" over "1 h".
+    // In brackets, "(-6.01 kJ/mol)", it stays a conversion factor.
+    const cm = wrapped ? null : s.match(COMPOUND_TERM);
+    if (cm) {
+        out.push({type: 'bare', str: `${cm[1]} ${cm[2]}`, den: `1 ${cm[3]}`});
+        return;
+    }
+
     const slash = findTopLevel(s, '/');
     if (slash !== null) {
-        out.push({type: 'factor', num: s.slice(0, slash).trim(), den: s.slice(slash + 1).trim()});
+        out.push({type: 'factor', num: s.slice(0, slash).trim(), den: s.slice(slash + 1).trim(), power: ''});
         return;
     }
 
@@ -287,29 +380,47 @@ const parseExpression = (expr) => {
         return null;
     }
 
+    const hasUnit = (q) => q.unit !== '' || q.label !== '';
     let given = null;
+    let givenDen = null;
     const factors = [];
     for (const item of flat) {
+        if (item.type === 'invalid') {
+            return null;
+        }
         if (item.type === 'bare') {
             if (given !== null) {
                 return null;
             }
             given = parseQuantity(item.str);
+            if (item.den !== undefined) {
+                givenDen = parseQuantity(item.den);
+            }
         } else {
             const num = parseQuantity(item.num);
             const den = parseQuantity(item.den);
             if (num === null || den === null) {
                 return null;
             }
-            factors.push({num, den});
+            // A conversion factor carries a unit on at least one side.
+            if (!hasUnit(num) && !hasUnit(den)) {
+                return null;
+            }
+            factors.push({num, den, power: item.power});
         }
+    }
+    // No bare given: a number-led first factor is the given as a fraction.
+    if (given === null && factors.length > 0 && factors[0].num.value !== '') {
+        const first = factors.shift();
+        given = first.num;
+        givenDen = first.den;
     }
     if (given === null || factors.length === 0) {
         return null;
     }
 
     const result = (resultStr !== null && resultStr.trim() !== '') ? parseQuantity(resultStr) : null;
-    return {given, factors, result};
+    return {given, givenDen, factors, result};
 };
 
 /**
@@ -398,8 +509,16 @@ const matchTermLeft = (text, start) => {
     if (before === '') {
         return null;
     }
-    if (before[before.length - 1] === ')') {
+    const pm = before.match(POWER_END);
+    if (pm) {
+        return matchOpenParen(before.slice(0, before.length - pm[0].length + 1));
+    }
+    if (before[before.length - 1] === ')' && !FORMULA_GROUP_END.test(before)) {
         return matchOpenParen(before);
+    }
+    const cm = before.match(COMPOUND_END);
+    if (cm) {
+        return before.length - cm[1].length;
     }
     const bm = before.match(BARE_END);
     if (bm && bm[1].replace(/\s+$/u, '') !== '') {
@@ -439,7 +558,15 @@ const matchTermRight = (text, end) => {
     }
     if (rest[0] === '(') {
         const rel = matchCloseParen(rest);
-        return rel === null ? null : end + sm[0].length + lead + rel + 1;
+        if (rel === null) {
+            return null;
+        }
+        let past = end + sm[0].length + lead + rel + 1;
+        const pw = text.slice(past).match(POWER_START);
+        if (pw) {
+            past += pw[0].length;
+        }
+        return past;
     }
     const bm = rest.match(BARE_START);
     if (bm) {
@@ -464,6 +591,10 @@ const matchTermRight = (text, end) => {
 const expandAround = (text, open, close) => {
     let start = open;
     let end = close + 1;
+    const pw = text.slice(end).match(POWER_START);
+    if (pw) {
+        end += pw[0].length;
+    }
 
     for (let guard = 0; guard < 50; guard++) {
         const next = matchTermLeft(text, start);
@@ -479,9 +610,18 @@ const expandAround = (text, open, close) => {
         }
         end = next;
     }
-    const rm = text.slice(end).match(RESULT_START);
-    if (rm) {
-        end += rm[1].length + rm[2].replace(/\s+$/u, '').length;
+    const tail = text.slice(end);
+    const cm = tail.match(RESULT_COMPOUND);
+    if (cm) {
+        // "= 29.05 m/s" ends at the unit, so prose after it stays out.
+        end += cm[1].length + cm[2].length;
+    } else {
+        const rm = tail.match(RESULT_START);
+        if (rm) {
+            // Sentence punctuation after a word stays outside ("0.500 mol.").
+            const run = rm[2].replace(/\s+$/u, '').replace(/(?<=[^\d\s])[.,;:]+$/u, '').replace(/\s+$/u, '');
+            end += rm[1].length + run.length;
+        }
     }
     return [start, end];
 };
