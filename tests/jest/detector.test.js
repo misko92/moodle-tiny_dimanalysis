@@ -84,4 +84,72 @@ describe('detectExpressions', () => {
         expect(found[0].end).toBeLessThanOrEqual(found[1].start);
         expect(hits(text)).toEqual(['5 L x (1 mol / 22.4 L)', '2 mol x (18 g / 1 mol)']);
     });
+
+    it('finds a given quantity with a compound unit', () => {
+        const chain = '65 mi/h × (1.609 km / 1 mi) × (1000 m / 1 km) × (1 h / 3600 s) = 29.05 m/s';
+        expect(hits(`The whole chain: ${chain}`)).toEqual([chain]);
+        const perMol = '196.97 g/mol × (1 mol / 6.022E23 atoms) = 3.271E-22 g per atom';
+        expect(hits(perMol)).toEqual([perMol]);
+    });
+
+    it('finds a given written as a leading number-led fraction', () => {
+        const chain = '(65 mi / 1 h) × (1.609 km / 1 mi) × (1000 m / 1 km) × (1 h / 3600 s) = 29.05 m/s';
+        expect(hits(chain)).toEqual([chain]);
+    });
+
+    it('leaves prose ratios alone', () => {
+        expect(detectExpressions('V2 = V1 × (P1 / P2) × (T2 / T1)')).toEqual([]);
+        expect(detectExpressions('(P1 / P2) × (T2 / T1)')).toEqual([]);
+    });
+
+    it('does not swallow a slash word in running prose', () => {
+        expect(hits('The density is 0.788 g/mL. A common slip is 5 L × (1 mol / 22.4 L) here.'))
+            .toEqual(['5 L × (1 mol / 22.4 L)']);
+        expect(hits('So 2.00 mol × (46.07 g / 1 mol) = 92.1 g/mol. A common slip is to stop.'))
+            .toEqual(['2.00 mol × (46.07 g / 1 mol) = 92.1 g/mol']);
+        expect(detectExpressions('The density is 0.788 g/mL. A common slip × (1 mol / 2 g)')).toEqual([]);
+    });
+
+    it('reads "a × 10^n" as one number', () => {
+        const chain = '1.20 × 10^24 atoms × (1 mol / 6.022 × 10^23 atoms) = 1.99 mol He';
+        expect(hits(chain)).toEqual([chain]);
+        const molecules = '0.313 mol H2O × (6.022 × 10^23 molecules / 1 mol) = 1.88 × 10^23 molecules H2O';
+        expect(hits(`Moles to molecules: ${molecules}`)).toEqual([molecules]);
+    });
+
+    it('accepts a U+2212 minus and a bare power of ten', () => {
+        expect(hits('The question asks for nanometers, so convert: 5.00 × 10^−7 m × (10^9 nm / 1 m) = 500. nm.'))
+            .toEqual(['5.00 × 10^−7 m × (10^9 nm / 1 m) = 500. nm']);
+        expect(hits('5.00 x 10^-7 m x (10^9 nm / 1 m)')).toEqual(['5.00 x 10^-7 m x (10^9 nm / 1 m)']);
+    });
+
+    it('finds a chain with a power on a factor', () => {
+        const chain = '2.5 m^3 × (100 cm / 1 m)^3 × (1 mL / 1 cm^3) × (1 L / 1000 mL) = 2.5E3 L';
+        expect(hits(`The whole chain: ${chain}`)).toEqual([chain]);
+        expect(hits('2.5 m3 × (100 cm / 1 m)^3 × (1 mL / 1 cm3)')).toEqual(['2.5 m3 × (100 cm / 1 m)^3 × (1 mL / 1 cm3)']);
+    });
+
+    it('leaves ordinary arithmetic and formulas alone', () => {
+        expect(detectExpressions('(a) The equation is doubled: 2 × (−890 kJ) = −1780 kJ.')).toEqual([]);
+        expect(detectExpressions('PV = (m / M) × RT')).toEqual([]);
+        expect(detectExpressions('E = (6.626 × 10^−34 J·s) × (3.00 × 108 m/s) / (5.00 × 10^−7 m)')).toEqual([]);
+        expect(detectExpressions('Percent ionization = 100% × (1.3 × 10^−3 / 0.100) = 1.3%.')).toEqual([]);
+        expect(detectExpressions('Check: (6.3 × 10^−4 / 0.20) × 100% = 0.32%')).toEqual([]);
+    });
+
+    it('keeps an Xe label and a formula group in the given', () => {
+        expect(hits('So 14.1 mol Xe × (6.022E23 atoms / 1 mol) = 8.49E24 atoms'))
+            .toEqual(['14.1 mol Xe × (6.022E23 atoms / 1 mol) = 8.49E24 atoms']);
+        expect(hits('Ratio: 0.931 mol Ba(OH)2 × (2 mol H2O / 1 mol Ba(OH)2) = 1.86 mol H2O'))
+            .toEqual(['0.931 mol Ba(OH)2 × (2 mol H2O / 1 mol Ba(OH)2) = 1.86 mol H2O']);
+    });
+
+    it('keeps a bracketed compound unit as a factor', () => {
+        expect(hits('q = 0.500 mol × (−6.01 kJ/mol) = −3.01 kJ')).toEqual(['0.500 mol × (−6.01 kJ/mol) = −3.01 kJ']);
+    });
+
+    it('ignores unitless ratios', () => {
+        expect(detectExpressions('Check: (0.014 / 0.50) × 100% = 2.8%, which is less than 5%')).toEqual([]);
+        expect(detectExpressions('0.080 M/s × (2/4) = 0.040 M/s consumed.')).toEqual([]);
+    });
 });
