@@ -58,7 +58,11 @@ const SCI_TIMES = '(?<=[\\d.])\\s*(?:×|·|[xX*])\\s*10\\s*\\^';
  * scientific-notation joiner, an "X" that starts an element symbol (Xe), or
  * a formula group such as "(OH)2".
  */
-const BARE = `(?:${SCI_TIMES}|${NOT_BARE}|X(?=[a-z])|\\((?:[A-Z][a-z]?\\d*)+\\)\\d*)`;
+/** @type {string} A middle dot inside a unit, "J·s", "L·atm": part of the unit, never a separator. */
+const UNIT_DOT = '(?<=[A-Za-zµ°])(?:·|⋅|∙)(?=[A-Za-zµ°])';
+const UNIT_DOT_RE = new RegExp(UNIT_DOT, 'u');
+
+const BARE = `(?:${SCI_TIMES}|${UNIT_DOT}|${NOT_BARE}|X(?=[a-z])|\\((?:[A-Z][a-z]?\\d*)+\\)\\d*)`;
 
 /** @type {string} A number: "10^9", "500.", "6.022E23", "6.022 × 10^23" (ASCII or U+2212 minus). */
 const NUMBER = '(?:10\\s*\\^\\s*[+\\-−]?\\d+'
@@ -142,6 +146,17 @@ const isSciTimes = (s, i, len) => {
 };
 
 /**
+ * Whether the separator at i is a middle dot inside a unit, "J·s".
+ *
+ * @param {string} s
+ * @param {number} i
+ * @param {number} len
+ * @returns {boolean}
+ */
+const isUnitDot = (s, i, len) => ['·', '⋅', '∙'].includes(s.substr(i, len))
+    && /[A-Za-zµ°]$/u.test(s.slice(0, i)) && /^[A-Za-zµ°]/u.test(s.slice(i + len));
+
+/**
  * If a multiplicative separator starts at offset i, its length, else 0.
  * ×, *, ·, ⋅, ∙ stand alone; an "x"/"X" counts only when flanked by
  * whitespace or a parenthesis on both sides (") x (", ")x(", " x(").
@@ -163,7 +178,7 @@ const separatorLengthAt = (s, i) => {
             && i + 1 < s.length && (/\s/.test(s[i + 1]) || s[i + 1] === '(')) {
         len = 1;
     }
-    if (len > 0 && isSciTimes(s, i, len)) {
+    if (len > 0 && (isSciTimes(s, i, len) || isUnitDot(s, i, len))) {
         return 0;
     }
     return len;
@@ -273,7 +288,7 @@ const parseQuantity = (slot) => {
         if (rm) {
             unit = rm[1];
             label = rm[2].trim();
-        } else if (rest.includes('/')) {
+        } else if (rest.includes('/') || UNIT_DOT_RE.test(rest)) {
             unit = rest;
         } else {
             const split = splitKnownUnit(rest);
@@ -388,6 +403,12 @@ const parseExpression = (expr) => {
         if (item.type === 'invalid') {
             return null;
         }
+        // An "=" inside a term means a formula or prose, "(h = 6.626 ...)", and
+        // a slot opening with a bracket, "L·atm/(mol·K)", is not a quantity.
+        if (['str', 'num', 'den'].some((key) => item[key] !== undefined
+                && (item[key].includes('=') || item[key].startsWith('(')))) {
+            return null;
+        }
         if (item.type === 'bare') {
             if (given !== null) {
                 return null;
@@ -415,7 +436,8 @@ const parseExpression = (expr) => {
         given = first.num;
         givenDen = first.den;
     }
-    if (given === null || factors.length === 0) {
+    // The given starts with a number; "P1 × V1 / V2" is a formula.
+    if (given === null || given.value === '' || factors.length === 0) {
         return null;
     }
 
@@ -619,7 +641,9 @@ const expandAround = (text, open, close) => {
         const rm = tail.match(RESULT_START);
         if (rm) {
             // Sentence punctuation after a word stays outside ("0.500 mol.").
-            const run = rm[2].replace(/\s+$/u, '').replace(/(?<=[^\d\s])[.,;:]+$/u, '').replace(/\s+$/u, '');
+            // It also ends at a sentence or clause break ("kJ. A common slip").
+            const clause = rm[2].split(/\.(?=\s+[A-Z])|[;!?]|,(?=\s)/u)[0];
+            const run = clause.replace(/\s+$/u, '').replace(/(?<=[^\d\s])[.,;:]+$/u, '').replace(/\s+$/u, '');
             end += rm[1].length + run.length;
         }
     }
