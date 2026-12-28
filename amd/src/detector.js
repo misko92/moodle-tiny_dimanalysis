@@ -381,6 +381,23 @@ const hasBadSlot = (item) => ['str', 'num', 'den'].some((key) => item[key] !== u
     && (item[key].includes('=') || item[key].startsWith('(')));
 
 /**
+ * Parse a flattened "( a / b )" term as a conversion factor. A conversion
+ * factor carries a unit on at least one side.
+ *
+ * @param {object} item
+ * @returns {?object} {num, den, power}, or null if it is not a factor.
+ */
+const parseFactor = (item) => {
+    const num = parseQuantity(item.num);
+    const den = parseQuantity(item.den);
+    const hasUnit = (q) => q.unit !== '' || q.label !== '';
+    if (num === null || den === null || (!hasUnit(num) && !hasUnit(den))) {
+        return null;
+    }
+    return {num, den, power: item.power};
+};
+
+/**
  * Validate an expression string. Returns a light tree on success (used
  * only as a truthy "this is a real expression" signal), or null.
  *
@@ -406,7 +423,6 @@ const parseExpression = (expr) => {
         return null;
     }
 
-    const hasUnit = (q) => q.unit !== '' || q.label !== '';
     let given = null;
     let givenDen = null;
     const factors = [];
@@ -426,16 +442,11 @@ const parseExpression = (expr) => {
                 givenDen = parseQuantity(item.den);
             }
         } else {
-            const num = parseQuantity(item.num);
-            const den = parseQuantity(item.den);
-            if (num === null || den === null) {
+            const factor = parseFactor(item);
+            if (factor === null) {
                 return null;
             }
-            // A conversion factor carries a unit on at least one side.
-            if (!hasUnit(num) && !hasUnit(den)) {
-                return null;
-            }
-            factors.push({num, den, power: item.power});
+            factors.push(factor);
         }
     }
     // No bare given: a number-led first factor is the given as a fraction.
